@@ -4,6 +4,14 @@
 
 > 包名 `com.dypad.tablet` ｜ 应用名「抖音平板版」｜ minSdk 29 ｜ targetSdk 35 ｜ 当前版本 1.0.8
 
+## 下载
+
+- 最新版本：[Releases](https://github.com/wxdsb998/DouyinPad/releases/latest)
+- 直接下载 APK：[DouyinPad-1.0.8.apk](https://github.com/wxdsb998/DouyinPad/releases/download/v1.0.8/DouyinPad-1.0.8.apk)
+- 历史版本：[全部 Releases](https://github.com/wxdsb998/DouyinPad/releases)
+
+用平板浏览器打开上述链接即可直接下载安装，无需借助电脑。安装包 SHA-256 与版本变更见各 Release 说明。
+
 ---
 
 ## 简介
@@ -137,7 +145,8 @@ $env:DYPAD_KEY_PASS   = "你的口令"
 
 ## 安装部署
 
-1. 将 `dist/DouyinPad-*.apk` 传到平板（USB / adb / 网盘均可）：
+1. 在平板浏览器打开 [Releases](https://github.com/wxdsb998/DouyinPad/releases/latest) 下载 APK；
+   也可以把 `dist/DouyinPad-*.apk` 传到平板（USB / adb / 网盘均可）：
 
    ```powershell
    adb install -r .\dist\DouyinPad-1.0.8.apk
