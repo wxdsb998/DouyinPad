@@ -8,8 +8,9 @@
 
 - 最新版：[Releases](https://github.com/wxdsb998/DouyinPad/releases/latest)
 - 直接下载：[DouyinPad-1.0.8.apk](https://github.com/wxdsb998/DouyinPad/releases/download/v1.0.8/DouyinPad-1.0.8.apk)
+- 国内加速：[加速下载 APK](https://ghfast.top/https://github.com/wxdsb998/DouyinPad/releases/download/v1.0.8/DouyinPad-1.0.8.apk)
 
-平板浏览器打开链接即可安装，无需电脑。
+大陆网络直连 GitHub 通常只有几十 KB/s，建议用加速链接（实测约 120 KB/s，5 秒左右下完）。平板浏览器打开即可安装，无需电脑。
 
 ## 功能
 
