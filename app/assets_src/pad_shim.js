@@ -14,7 +14,7 @@
 
   var SCRIPT_NAME = '抖音优化';
   var SCRIPT_VERSION = '2026.11.27';
-  var APP_VERSION = '1.0.7';
+  var APP_VERSION = '1.0.8';
 
   var native_ = null;
   try { native_ = window.DouyinPadBridge || null; } catch (e) { native_ = null; }

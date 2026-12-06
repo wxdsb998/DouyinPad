@@ -5,6 +5,13 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.0.8] - 2026-12-06
+
+### 变更
+
+- 启动页新增 GitHub 用户名展示（`GitHub · @wxdsb998`），置于「正在加载」下方。
+- 同步在 GitHub 建立公开仓库并补齐仓库配置与文档。
+
 ## [1.0.7] - 2026-12-01
 
 ### 修复

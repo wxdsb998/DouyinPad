@@ -2,7 +2,7 @@
 
 把抖音网页版封装成适配小米平板（HyperOS / Android 平板）的原生 App，并内置油猴脚本「抖音优化」，在抖音自带的设置菜单中加入「平板控制」入口。
 
-> 包名 `com.dypad.tablet` ｜ 应用名「抖音平板版」｜ minSdk 29 ｜ targetSdk 35 ｜ 当前版本 1.0.7
+> 包名 `com.dypad.tablet` ｜ 应用名「抖音平板版」｜ minSdk 29 ｜ targetSdk 35 ｜ 当前版本 1.0.8
 
 ---
 
@@ -53,7 +53,7 @@
 
 ### 启动页
 
-原生自绘的「双影故障」动效：以抖音品牌色 `#25F4EE` / `#FE2C55` 生成两个色偏副本，正弦错位抖动、呼吸缩放，加载完成后淡出，无第三方动画依赖。
+原生自绘的「双影故障」动效：以抖音品牌色 `#25F4EE` / `#FE2C55` 生成两个色偏副本，正弦错位抖动、呼吸缩放，加载完成后淡出，无第三方动画依赖。启动页同时展示标题、加载提示与作者 GitHub 用户名。
 
 ## 目录结构
 
@@ -140,7 +140,7 @@ $env:DYPAD_KEY_PASS   = "你的口令"
 1. 将 `dist/DouyinPad-*.apk` 传到平板（USB / adb / 网盘均可）：
 
    ```powershell
-   adb install -r .\dist\DouyinPad-1.0.7.apk
+   adb install -r .\dist\DouyinPad-1.0.8.apk
    ```
 
 2. 首次安装需在系统设置中允许「安装未知来源应用」。

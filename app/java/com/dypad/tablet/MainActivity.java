@@ -226,6 +226,16 @@ public class MainActivity extends Activity {
         loadingLp.topMargin = dp(10);
         box.addView(loading, loadingLp);
 
+        TextView author = new TextView(this);
+        author.setText("GitHub · @wxdsb998");
+        author.setTextColor(0x59FFFFFF);
+        author.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        author.setLetterSpacing(0.08f);
+        LinearLayout.LayoutParams authorLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        authorLp.topMargin = dp(28);
+        box.addView(author, authorLp);
+
         FrameLayout.LayoutParams boxLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         boxLp.gravity = Gravity.CENTER;
