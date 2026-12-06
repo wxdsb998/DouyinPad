@@ -1,0 +1,40 @@
+# ---------------- 构建产物 ----------------
+/build/
+/dist/
+*.apk
+*.aab
+*.idsig
+*.dex
+*.class
+
+# ---------------- 本地工具链 / 下载依赖 ----------------
+/tools/sdk/
+/tools/platform-tools/
+/tools/libs/
+/tools/webkit-aar/
+/tools/*.zip
+/tools/*.aar
+
+# ---------------- 签名文件（严禁提交） ----------------
+/tools/release.jks
+*.jks
+*.keystore
+*.p12
+*.pem
+
+# ---------------- 本地配置 ----------------
+local.properties
+.env
+.env.*
+/.vscode/
+/.idea/
+*.iml
+
+# ---------------- 日志与临时文件 ----------------
+*.log
+*.tmp
+*.temp
+*.bak
+Thumbs.db
+Desktop.ini
+.DS_Store
