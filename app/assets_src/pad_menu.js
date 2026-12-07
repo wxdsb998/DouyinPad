@@ -202,25 +202,86 @@
   }
 
   var railEntryHost = null;
+  var lastRailScan = 0;
+  var railScanQueued = false;
+  var railMiss = 0;
+  var RAIL_SCAN_GAP = 2500;
 
-  function installRailEntry() {
+  /* 轻量性能计数：适配诊断里可对比优化前后的扫描次数与长任务 */
+  var perf = window.__DP_PERF__ || (window.__DP_PERF__ = {
+    enhance: 0,
+    railScan: 0,
+    railScanMs: 0,
+    panelScan: 0,
+    panelScanMs: 0,
+    longTasks: 0,
+    longTaskMs: 0
+  });
+  if (!window.__DP_LONGTASK_HOOKED__ && typeof PerformanceObserver === 'function') {
+    try {
+      new PerformanceObserver(function (list) {
+        list.getEntries().forEach(function (entry) {
+          perf.longTasks++;
+          perf.longTaskMs += Math.round(entry.duration || 0);
+        });
+      }).observe({ entryTypes: ['longtask'] });
+      window.__DP_LONGTASK_HOOKED__ = true;
+    } catch (e) { /* ignore */ }
+  }
+
+  /* 重扫描统一放到空闲帧：不与视频解码 / 合成抢主线程时间片 */
+  function whenIdle(fn) {
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(function () { fn(); }, { timeout: 1500 });
+    } else {
+      setTimeout(fn, 300);
+    }
+  }
+
+  function nowMs() {
+    return (window.performance && typeof window.performance.now === 'function')
+        ? window.performance.now() : Date.now();
+  }
+
+  function installRailEntryNow() {
+    railEntryHost = null;
+    perf.railScan++;
+    var t0 = nowMs();
     var rail = findRail();
+    perf.railScanMs = Math.round(nowMs() - t0);
     if (!rail) return false;
     rail.appendChild(buildRailEntry());
     railEntryHost = rail;
     return true;
   }
 
+  function scheduleRailInstall() {
+    if (railEntryHost && railEntryHost.isConnected) return;
+    railEntryHost = null;
+    if (railScanQueued) return;
+    /* 找不到侧栏的页面（如详情页）逐次退避，上限 6s，避免反复强制布局 */
+    var gap = Math.min(RAIL_SCAN_GAP * (railMiss + 1), 6000);
+    if (Date.now() - lastRailScan < gap) return;
+    railScanQueued = true;
+    whenIdle(function () {
+      railScanQueued = false;
+      if (document.hidden) return;
+      lastRailScan = Date.now();
+      try {
+        if (installRailEntryNow()) railMiss = 0;
+        else railMiss = Math.min(railMiss + 1, 3);
+      } catch (e) { /* ignore */ }
+    });
+  }
+
   /* ---------------------------------------------------------------- *
    * 主循环
    * ---------------------------------------------------------------- */
   function enhance() {
+    perf.enhance++;
     ensureStyle();
     enhanceNativePanel();
-    if (!railEntryHost || !railEntryHost.isConnected) {
-      railEntryHost = null;
-      installRailEntry();
-    }
+    scheduleRailInstall();
   }
   function isSettingsPanel(panel) {
     var text = panel.textContent || '';
@@ -230,32 +291,9 @@
   }
 
   var lastFallbackScan = 0;
+  var fallbackScanQueued = false;
 
-  function enhanceNativePanel() {
-    var panels = [];
-    try {
-      panels = Array.prototype.slice.call(document.querySelectorAll('.coopPanel'));
-    } catch (e) { /* ignore */ }
-    if (!panels.length) {
-      /* 类名改版兜底：找固定定位且包含设置面板特征文案的浮层。
-       * 该扫描较重（全量 div + 样式/布局读取），直播页弹幕 DOM 高频变化，
-       * 必须降频（3s 一次）并限制候选数量，避免主线程布局抖动导致弹幕卡顿 */
-      var now = Date.now();
-      if (now - lastFallbackScan < 3000) return;
-      lastFallbackScan = now;
-      try {
-        var all = document.querySelectorAll('div');
-        for (var i = 0; i < all.length && i < 1500 && panels.length < 3; i++) {
-          var el = all[i];
-          if (!el.offsetWidth && !el.offsetHeight) continue;
-          var r = el.getBoundingClientRect();
-          if (r.width < 120 || r.width > 480 || r.height < 60 || r.height > 640) continue;
-          var cs = window.getComputedStyle(el);
-          if (cs.position !== 'fixed' && cs.position !== 'absolute') continue;
-          if (isSettingsPanel(el)) panels.push(el);
-        }
-      } catch (e) { /* ignore */ }
-    }
+  function decoratePanels(panels) {
     for (var j = 0; j < panels.length; j++) {
       var panel = panels[j];
       if (panel.querySelector('.dp-section')) continue;
@@ -276,6 +314,43 @@
         }
       } catch (e) { /* ignore */ }
     }
+  }
+
+  function enhanceNativePanel() {
+    var panels = null;
+    try {
+      panels = document.querySelectorAll('.coopPanel');
+    } catch (e) { /* ignore */ }
+    if (panels && panels.length) {
+      decoratePanels(panels);
+      return;
+    }
+    /* 类名改版兜底：全量 div 扫描会强制布局，直播页弹幕高频变化时必须
+     * 放到空闲帧、限制候选数并降频（5s 一次），避免主线程抖动拖慢视频 */
+    if (fallbackScanQueued || Date.now() - lastFallbackScan < 5000) return;
+    fallbackScanQueued = true;
+    whenIdle(function () {
+      fallbackScanQueued = false;
+      if (document.hidden) return;
+      lastFallbackScan = Date.now();
+      perf.panelScan++;
+      var t0 = nowMs();
+      var found = [];
+      try {
+        var all = document.querySelectorAll('div');
+        for (var i = 0; i < all.length && i < 800 && found.length < 3; i++) {
+          var el = all[i];
+          if (!el.offsetWidth && !el.offsetHeight) continue;
+          var r = el.getBoundingClientRect();
+          if (r.width < 120 || r.width > 480 || r.height < 60 || r.height > 640) continue;
+          var cs = window.getComputedStyle(el);
+          if (cs.position !== 'fixed' && cs.position !== 'absolute') continue;
+          if (isSettingsPanel(el)) found.push(el);
+        }
+      } catch (e) { /* ignore */ }
+      perf.panelScanMs = Math.round(nowMs() - t0);
+      if (found.length) decoratePanels(found);
+    });
   }
 
   function buildNativeSection() {
@@ -321,15 +396,6 @@
     }, 400);
   }
 
-  function enhance() {
-    ensureStyle();
-    enhanceNativePanel();
-    if (!railEntryHost || !railEntryHost.isConnected) {
-      railEntryHost = null;
-      installRailEntry();
-    }
-  }
-
   function start() {
     enhance();
     try {
@@ -337,10 +403,11 @@
         childList: true, subtree: true
       });
     } catch (e) { /* ignore */ }
+    /* 观察器兜底心跳：从 1.2s 放宽到 5s；真正的重扫描已被空闲帧与限频约束 */
     setInterval(function () {
       if (document.hidden) return;
       try { enhance(); } catch (e) { /* ignore */ }
-    }, 1200);
+    }, 5000);
   }
 
   if (document.documentElement) {

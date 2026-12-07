@@ -14,7 +14,7 @@
 
   var SCRIPT_NAME = '抖音优化';
   var SCRIPT_VERSION = '2026.11.27';
-  var APP_VERSION = '1.0.8';
+  var APP_VERSION = '1.0.9';
 
   var native_ = null;
   try { native_ = window.DouyinPadBridge || null; } catch (e) { native_ = null; }
@@ -32,6 +32,12 @@
     try {
       return /(^|\.)live\.douyin\.com$/.test(String(location.hostname || '').toLowerCase());
     } catch (e) { return false; }
+  }
+  /* 信息流与直播一致：桌面 UA 会让抖音下发 AV1/HEVC，部分平板没有对应
+   * 硬解或 GPU 合成路径，命中后只能软解，刷视频时表现为明显掉帧卡顿。
+   * 因此所有抖音页面只上报可稳定呈现的 AVC（RTC 的 SDP 钳制仍只针对直播）。 */
+  function preferHardwareAvc() {
+    return isDouyinHost();
   }
   if (!isDouyinHost() || String(location.hostname).toLowerCase() === 'creator.douyin.com') {
     window.__DP_GM_READY__ = false; // 非目标站点，不注入
@@ -77,30 +83,59 @@
         || t.indexOf('av01') !== -1 || t.indexOf('av1') !== -1;
   }
 
+  /* 记录真实硬件信息：用户脚本的「解锁更高画质」会伪装成 RTX 4080 / 16 核，
+   * 抖音据此下发 2K/4K 高码率流。这里保留真实值，脚本执行后再还原。 */
+  var realHints = {};
   try {
-    if (nativeMedia.canPlayType && isLiveHost()) {
-      window.HTMLMediaElement.prototype.canPlayType = function (type) {
-        if (unreliableCodec(type)) return '';
-        return nativeMedia.canPlayType.call(this, type);
-      };
-    }
-    if (nativeMedia.isTypeSupported && window.MediaSource && isLiveHost()) {
-      window.MediaSource.isTypeSupported = function (type) {
-        if (unreliableCodec(type)) return false;
-        return nativeMedia.isTypeSupported.call(window.MediaSource, type);
-      };
-    }
-    if (nativeMedia.decodingInfo && isLiveHost()) {
-      window.MediaCapabilities.prototype.decodingInfo = function (config) {
-        try {
-          if (config && config.video && unreliableCodec(config.video.contentType)) {
-            return Promise.resolve({ supported: false, smooth: false, powerEfficient: false });
-          }
-        } catch (e) { /* ignore */ }
-        return nativeMedia.decodingInfo.call(this, config);
-      };
-    }
+    realHints.hardwareConcurrency = navigator.hardwareConcurrency;
+    realHints.deviceMemory = navigator.deviceMemory;
   } catch (e) { /* ignore */ }
+
+  function restoreHardwareHints() {
+    try {
+      if (typeof realHints.hardwareConcurrency === 'number') {
+        Object.defineProperty(navigator, 'hardwareConcurrency', {
+          configurable: true,
+          get: function () { return realHints.hardwareConcurrency; }
+        });
+      }
+      if (typeof realHints.deviceMemory === 'number') {
+        Object.defineProperty(navigator, 'deviceMemory', {
+          configurable: true,
+          get: function () { return realHints.deviceMemory; }
+        });
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function applyCodecHonesty() {
+    try {
+      if (nativeMedia.canPlayType && preferHardwareAvc()) {
+        window.HTMLMediaElement.prototype.canPlayType = function (type) {
+          if (unreliableCodec(type)) return '';
+          return nativeMedia.canPlayType.call(this, type);
+        };
+      }
+      if (nativeMedia.isTypeSupported && window.MediaSource && preferHardwareAvc()) {
+        window.MediaSource.isTypeSupported = function (type) {
+          if (unreliableCodec(type)) return false;
+          return nativeMedia.isTypeSupported.call(window.MediaSource, type);
+        };
+      }
+      if (nativeMedia.decodingInfo && preferHardwareAvc()) {
+        window.MediaCapabilities.prototype.decodingInfo = function (config) {
+          try {
+            if (config && config.video && unreliableCodec(config.video.contentType)) {
+              return Promise.resolve({ supported: false, smooth: false, powerEfficient: false });
+            }
+          } catch (e) { /* ignore */ }
+          return nativeMedia.decodingInfo.call(this, config);
+        };
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  applyCodecHonesty();
 
   /* RTC 能力过滤 + SDP 钳制（直播黑屏的关键修复） */
   try {
@@ -651,7 +686,8 @@
         } catch (e) { return [{ error: String(e) }]; }
       })(),
       platform: navigator.platform,
-      userAgent: navigator.userAgent
+      userAgent: navigator.userAgent,
+      perf: window.__DP_PERF__ || null
     });
   };
 
@@ -673,19 +709,54 @@
         clearInterval(timer);
         fn();
       }
-    }, 1);
+    }, 16);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 应用默认设置（仅当用户从未改过对应设置时写入，之后尊重用户选择）：
+   * 1. 「解锁更高画质」默认关闭：它会伪装 GPU/CPU、并让抖音认为 HEVC/AV1
+   *    可平滑硬解，从而下发 2K/4K 高码率流，平板只能软解 → 明显卡顿。
+   * 2. 视频清晰度默认「智能」：脚本原默认是「超清 4K」，会持续把
+   *    sessionStorage 的 MANUAL_SWITCH 写成最高档。
+   * 3. 手机模式默认开启：平板竖屏下使用更接近原生的移动端布局。
+   * ------------------------------------------------------------------ */
+  function seedDefaultSettings() {
+    var key = 'GM_Panel';
+    var cfg = null;
+    try { cfg = GM_getValue(key, null); } catch (e) { cfg = null; }
+    if (!cfg || typeof cfg !== 'object') cfg = {};
+    var changed = false;
+    /* 「解锁更高画质」默认关闭 */
+    if (!Object.prototype.hasOwnProperty.call(cfg, 'dy-hook-higher-quality')) {
+      cfg['dy-hook-higher-quality'] = false;
+      changed = true;
+    }
+    /* 视频清晰度默认「智能」(0)：脚本原默认 -2 是「超清 4K」，会持续把
+     * MANUAL_SWITCH 写成最高档，平板解码高码率流会明显掉帧 */
+    if (!Object.prototype.hasOwnProperty.call(cfg, 'chooseVideoDefinition')) {
+      cfg['chooseVideoDefinition'] = 0;
+      changed = true;
+    }
+    /* 手机模式默认开启 */
+    if (!Object.prototype.hasOwnProperty.call(cfg, 'mobileMode')) {
+      cfg['mobileMode'] = true;
+      changed = true;
+    }
+    if (changed) {
+      try { GM_setValue(key, cfg); } catch (e) { /* ignore */ }
+    }
   }
 
   /* ------------------------------------------------------------------ *
    * 屏幕常亮看门狗：WebView 播放视频不会像浏览器那样持有唤醒锁，
-   * 需要宿主设置 FLAG_KEEP_SCREEN_ON。这里秒级检测页面视频播放状态，
-   * 状态变化时通过原生桥立即通知；原生侧另有 2s 轮询兜底。
+   * 需要宿主设置 FLAG_KEEP_SCREEN_ON。事件驱动 + 低频轮询通知原生。
    * ------------------------------------------------------------------ */
   function startMediaWatchdog() {
     if (window.__DP_MEDIA_WATCHDOG__) return;
     window.__DP_MEDIA_WATCHDOG__ = true;
     var state = false;
     var check = function () {
+      if (document.hidden) return;
       var playing = false;
       try {
         var vs = document.querySelectorAll('video');
@@ -700,16 +771,18 @@
       if (playing === state) return;
       state = playing;
       try {
-        var bridge = window.DouyinPadNative;
+        var bridge = window.DouyinPadBridge;
         if (bridge && typeof bridge.setKeepScreenOn === 'function') {
           bridge.setKeepScreenOn(playing);
         }
       } catch (e) { /* ignore */ }
     };
-    setInterval(check, 1000);
+    /* 事件驱动为主；3s 轮询只处理播放器内部状态变化，避免 1s 一次的常态唤醒 */
+    setInterval(check, 3000);
     document.addEventListener('visibilitychange', check, true);
-    document.addEventListener('play', check, true);
-    document.addEventListener('pause', check, true);
+    ['play', 'playing', 'pause', 'ended'].forEach(function (type) {
+      document.addEventListener(type, check, true);
+    });
   }
 
   /* ------------------------------------------------------------------ *
@@ -718,6 +791,7 @@
    * ------------------------------------------------------------------ */
   window.__DP_start = function () {
     runWhenDocumentReady(function () {
+      try { seedDefaultSettings(); } catch (err) { /* ignore */ }
       try {
         startMediaWatchdog();
       } catch (err) { /* ignore */ }
@@ -732,6 +806,12 @@
         } catch (e) { /* ignore */ }
         notifyReady('error', window.__DP_ERROR__);
       }
+      /* 用户脚本可能再次覆盖能力检测（解锁更高画质），这里重新压一遍，
+       * 保证 HEVC/AV1 不会被误报为可平滑硬解 */
+      try {
+        applyCodecHonesty();
+        restoreHardwareHints();
+      } catch (err) { /* ignore */ }
       /* 平板控制入口与油猴脚本解耦：脚本失败不影响菜单注入 */
       try {
         if (typeof window.__DP_runPadMenu === 'function') {
@@ -46817,25 +46897,86 @@ window.__DP_runPadMenu = function () {
   }
 
   var railEntryHost = null;
+  var lastRailScan = 0;
+  var railScanQueued = false;
+  var railMiss = 0;
+  var RAIL_SCAN_GAP = 2500;
 
-  function installRailEntry() {
+  /* 轻量性能计数：适配诊断里可对比优化前后的扫描次数与长任务 */
+  var perf = window.__DP_PERF__ || (window.__DP_PERF__ = {
+    enhance: 0,
+    railScan: 0,
+    railScanMs: 0,
+    panelScan: 0,
+    panelScanMs: 0,
+    longTasks: 0,
+    longTaskMs: 0
+  });
+  if (!window.__DP_LONGTASK_HOOKED__ && typeof PerformanceObserver === 'function') {
+    try {
+      new PerformanceObserver(function (list) {
+        list.getEntries().forEach(function (entry) {
+          perf.longTasks++;
+          perf.longTaskMs += Math.round(entry.duration || 0);
+        });
+      }).observe({ entryTypes: ['longtask'] });
+      window.__DP_LONGTASK_HOOKED__ = true;
+    } catch (e) { /* ignore */ }
+  }
+
+  /* 重扫描统一放到空闲帧：不与视频解码 / 合成抢主线程时间片 */
+  function whenIdle(fn) {
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(function () { fn(); }, { timeout: 1500 });
+    } else {
+      setTimeout(fn, 300);
+    }
+  }
+
+  function nowMs() {
+    return (window.performance && typeof window.performance.now === 'function')
+        ? window.performance.now() : Date.now();
+  }
+
+  function installRailEntryNow() {
+    railEntryHost = null;
+    perf.railScan++;
+    var t0 = nowMs();
     var rail = findRail();
+    perf.railScanMs = Math.round(nowMs() - t0);
     if (!rail) return false;
     rail.appendChild(buildRailEntry());
     railEntryHost = rail;
     return true;
   }
 
+  function scheduleRailInstall() {
+    if (railEntryHost && railEntryHost.isConnected) return;
+    railEntryHost = null;
+    if (railScanQueued) return;
+    /* 找不到侧栏的页面（如详情页）逐次退避，上限 6s，避免反复强制布局 */
+    var gap = Math.min(RAIL_SCAN_GAP * (railMiss + 1), 6000);
+    if (Date.now() - lastRailScan < gap) return;
+    railScanQueued = true;
+    whenIdle(function () {
+      railScanQueued = false;
+      if (document.hidden) return;
+      lastRailScan = Date.now();
+      try {
+        if (installRailEntryNow()) railMiss = 0;
+        else railMiss = Math.min(railMiss + 1, 3);
+      } catch (e) { /* ignore */ }
+    });
+  }
+
   /* ---------------------------------------------------------------- *
    * 主循环
    * ---------------------------------------------------------------- */
   function enhance() {
+    perf.enhance++;
     ensureStyle();
     enhanceNativePanel();
-    if (!railEntryHost || !railEntryHost.isConnected) {
-      railEntryHost = null;
-      installRailEntry();
-    }
+    scheduleRailInstall();
   }
   function isSettingsPanel(panel) {
     var text = panel.textContent || '';
@@ -46845,32 +46986,9 @@ window.__DP_runPadMenu = function () {
   }
 
   var lastFallbackScan = 0;
+  var fallbackScanQueued = false;
 
-  function enhanceNativePanel() {
-    var panels = [];
-    try {
-      panels = Array.prototype.slice.call(document.querySelectorAll('.coopPanel'));
-    } catch (e) { /* ignore */ }
-    if (!panels.length) {
-      /* 类名改版兜底：找固定定位且包含设置面板特征文案的浮层。
-       * 该扫描较重（全量 div + 样式/布局读取），直播页弹幕 DOM 高频变化，
-       * 必须降频（3s 一次）并限制候选数量，避免主线程布局抖动导致弹幕卡顿 */
-      var now = Date.now();
-      if (now - lastFallbackScan < 3000) return;
-      lastFallbackScan = now;
-      try {
-        var all = document.querySelectorAll('div');
-        for (var i = 0; i < all.length && i < 1500 && panels.length < 3; i++) {
-          var el = all[i];
-          if (!el.offsetWidth && !el.offsetHeight) continue;
-          var r = el.getBoundingClientRect();
-          if (r.width < 120 || r.width > 480 || r.height < 60 || r.height > 640) continue;
-          var cs = window.getComputedStyle(el);
-          if (cs.position !== 'fixed' && cs.position !== 'absolute') continue;
-          if (isSettingsPanel(el)) panels.push(el);
-        }
-      } catch (e) { /* ignore */ }
-    }
+  function decoratePanels(panels) {
     for (var j = 0; j < panels.length; j++) {
       var panel = panels[j];
       if (panel.querySelector('.dp-section')) continue;
@@ -46891,6 +47009,43 @@ window.__DP_runPadMenu = function () {
         }
       } catch (e) { /* ignore */ }
     }
+  }
+
+  function enhanceNativePanel() {
+    var panels = null;
+    try {
+      panels = document.querySelectorAll('.coopPanel');
+    } catch (e) { /* ignore */ }
+    if (panels && panels.length) {
+      decoratePanels(panels);
+      return;
+    }
+    /* 类名改版兜底：全量 div 扫描会强制布局，直播页弹幕高频变化时必须
+     * 放到空闲帧、限制候选数并降频（5s 一次），避免主线程抖动拖慢视频 */
+    if (fallbackScanQueued || Date.now() - lastFallbackScan < 5000) return;
+    fallbackScanQueued = true;
+    whenIdle(function () {
+      fallbackScanQueued = false;
+      if (document.hidden) return;
+      lastFallbackScan = Date.now();
+      perf.panelScan++;
+      var t0 = nowMs();
+      var found = [];
+      try {
+        var all = document.querySelectorAll('div');
+        for (var i = 0; i < all.length && i < 800 && found.length < 3; i++) {
+          var el = all[i];
+          if (!el.offsetWidth && !el.offsetHeight) continue;
+          var r = el.getBoundingClientRect();
+          if (r.width < 120 || r.width > 480 || r.height < 60 || r.height > 640) continue;
+          var cs = window.getComputedStyle(el);
+          if (cs.position !== 'fixed' && cs.position !== 'absolute') continue;
+          if (isSettingsPanel(el)) found.push(el);
+        }
+      } catch (e) { /* ignore */ }
+      perf.panelScanMs = Math.round(nowMs() - t0);
+      if (found.length) decoratePanels(found);
+    });
   }
 
   function buildNativeSection() {
@@ -46936,15 +47091,6 @@ window.__DP_runPadMenu = function () {
     }, 400);
   }
 
-  function enhance() {
-    ensureStyle();
-    enhanceNativePanel();
-    if (!railEntryHost || !railEntryHost.isConnected) {
-      railEntryHost = null;
-      installRailEntry();
-    }
-  }
-
   function start() {
     enhance();
     try {
@@ -46952,10 +47098,11 @@ window.__DP_runPadMenu = function () {
         childList: true, subtree: true
       });
     } catch (e) { /* ignore */ }
+    /* 观察器兜底心跳：从 1.2s 放宽到 5s；真正的重扫描已被空闲帧与限频约束 */
     setInterval(function () {
       if (document.hidden) return;
       try { enhance(); } catch (e) { /* ignore */ }
-    }, 1200);
+    }, 5000);
   }
 
   if (document.documentElement) {

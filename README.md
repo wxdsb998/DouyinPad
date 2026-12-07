@@ -2,13 +2,13 @@
 
 把抖音网页版封装成适配 Android 平板（小米 / HyperOS）的原生 App，内置油猴脚本「抖音优化」，并在抖音自带设置菜单中加入「平板控制」入口。
 
-> 包名 `com.dypad.tablet` ｜ minSdk 29 ｜ targetSdk 35 ｜ 版本 1.0.8
+> 包名 `com.dypad.tablet` ｜ minSdk 29 ｜ targetSdk 35 ｜ 版本 1.0.9
 
 ## 下载
 
 - 最新版：[Releases](https://github.com/wxdsb998/DouyinPad/releases/latest)
-- 直接下载：[DouyinPad-1.0.8.apk](https://github.com/wxdsb998/DouyinPad/releases/download/v1.0.8/DouyinPad-1.0.8.apk)
-- 国内加速：[加速下载 APK](https://ghfast.top/https://github.com/wxdsb998/DouyinPad/releases/download/v1.0.8/DouyinPad-1.0.8.apk)
+- 直接下载：[DouyinPad-1.0.9.apk](https://github.com/wxdsb998/DouyinPad/releases/download/v1.0.9/DouyinPad-1.0.9.apk)
+- 国内加速：[加速下载 APK](https://ghfast.top/https://github.com/wxdsb998/DouyinPad/releases/download/v1.0.9/DouyinPad-1.0.9.apk)
 
 大陆网络直连 GitHub 通常只有几十 KB/s，建议用加速链接（实测约 120 KB/s，5 秒左右下完）。平板浏览器打开即可安装，无需电脑。
 
@@ -35,7 +35,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 ## 安装
 
-1. 平板浏览器从 [Releases](https://github.com/wxdsb998/DouyinPad/releases/latest) 下载 APK；或用 `adb install -r dist\DouyinPad-1.0.8.apk`
+1. 平板浏览器从 [Releases](https://github.com/wxdsb998/DouyinPad/releases/latest) 下载 APK；或用 `adb install -r dist\DouyinPad-1.0.9.apk`
 2. 允许「安装未知来源应用」后安装
 3. HyperOS 建议将本应用加入电池优化白名单，避免后台限网导致直播中断
 

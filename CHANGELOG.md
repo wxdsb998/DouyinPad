@@ -5,6 +5,21 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.0.9] - 2026-12-07
+
+### 性能
+
+- 全面优化视频播放与页面滚动卡顿：
+  - 编解码诚实层扩展到全站，`canPlayType` / `MediaSource.isTypeSupported` / `MediaCapabilities.decodingInfo` 不再虚报 HEVC / AV1 硬件解码能力，避免平板软解 2K/4K 掉帧。
+  - 还原真实的 CPU 核心数与内存提示，不再伪装高性能桌面设备。
+- 默认设置调整为性能优先：关闭「解锁更高画质」，清晰度改为「智能」，手机模式默认开启（可在脚本设置中修改）。
+- 页面增强改为空闲帧执行并大幅限频：侧栏扫描 2.5s 起、失败退避至 6s，兜底面板扫描 5s 限频且候选上限 800，心跳 5s。
+- 启动页淡出后彻底释放动画与位图资源；release 包关闭 WebView 远程调试与高频轮询。
+
+### 修复
+
+- 修复屏幕常亮事件未生效的问题（原生桥名为 `DouyinPadBridge`）。
+
 ## [1.0.8] - 2026-12-06
 
 ### 变更

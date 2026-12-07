@@ -97,4 +97,14 @@ public class SplashView extends View {
         }
         super.onDetachedFromWindow();
     }
+
+    /** 启动页移除后调用：停产动画并释放位图，避免常驻 UI 线程与内存 */
+    public void release() {
+        if (animator != null) {
+            animator.cancel();
+        }
+        if (icon != null && !icon.isRecycled()) {
+            icon.recycle();
+        }
+    }
 }

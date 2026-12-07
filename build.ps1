@@ -48,8 +48,8 @@ Write-Host "==> aapt2 link"
     --java "$build\gen" `
     --min-sdk-version 29 `
     --target-sdk-version 35 `
-    --version-code 9 `
-    --version-name "1.0.8" `
+    --version-code 10 `
+    --version-name "1.0.9" `
     "$build\res.zip"
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
 
@@ -88,7 +88,7 @@ if (-not (Test-Path $keystore)) {
     if ($LASTEXITCODE -ne 0) { throw "keytool failed" }
 }
 
-$outputApk = Join-Path $dist "DouyinPad-1.0.8.apk"
+$outputApk = Join-Path $dist "DouyinPad-1.0.9.apk"
 Write-Host "==> apksigner"
 & "$bt\apksigner.bat" sign --ks $keystore --ks-key-alias $alias `
     --ks-pass "pass:$storePass" --key-pass "pass:$keyPass" `

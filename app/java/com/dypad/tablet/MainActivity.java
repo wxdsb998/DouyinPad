@@ -9,6 +9,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -83,6 +84,7 @@ public class MainActivity extends Activity {
     private FrameLayout contentFrame;
     private WebView webView;
     private FrameLayout loadingOverlay;
+    private SplashView splashView;
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
 
@@ -90,6 +92,7 @@ public class MainActivity extends Activity {
     private String injectedBundle;
     private String injectionMode = "document-start";
     private boolean hasLoadedOnce;
+    private boolean debuggableApp;
     private long lastBackPressed;
     private ValueCallback<Uri[]> filePathCallback;
 
@@ -126,11 +129,19 @@ public class MainActivity extends Activity {
                 keepScreenPollActive = false;
                 return;
             }
+            // 全屏播放时 WebView 已被隐藏，无需再进渲染进程执行 JS
+            if (customView != null) {
+                setKeepAwake(true);
+                mainHandler.postDelayed(this, 5000L);
+                return;
+            }
             webView.evaluateJavascript(PLAYING_CHECK_JS, value -> {
                 if (!keepScreenPollActive) return;
                 boolean playing = "\"1\"".equals(value) || customView != null;
                 setKeepAwake(playing);
-                mainHandler.postDelayed(this, 2000L);
+                // 降频到 5s：页面内看门狗已事件驱动，原生只做兜底，
+                // 避免频繁进入渲染进程主线程抢占视频帧时间
+                mainHandler.postDelayed(this, 5000L);
             });
         }
     };
@@ -142,6 +153,7 @@ public class MainActivity extends Activity {
         window.setStatusBarColor(Color.parseColor("#161823"));
         window.setNavigationBarColor(Color.parseColor("#161823"));
 
+        debuggableApp = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         bridge = new PadBridge();
         injectedBundle = readAsset("pad_bundle.js");
 
@@ -202,6 +214,7 @@ public class MainActivity extends Activity {
         box.setGravity(Gravity.CENTER_HORIZONTAL);
 
         SplashView splash = new SplashView(this);
+        splashView = splash;
         box.addView(splash, new LinearLayout.LayoutParams(dp(132), dp(132)));
 
         TextView title = new TextView(this);
@@ -247,8 +260,9 @@ public class MainActivity extends Activity {
     private void setupWebView() {
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#161823"));
-        // 允许 adb + chrome://inspect 调试页面主世界
-        WebView.setWebContentsDebuggingEnabled(true);
+        // 仅调试包开启 adb 调试通道：release 下关闭可去掉 WebView 的调试开销
+        WebView.setWebContentsDebuggingEnabled(debuggableApp);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         contentFrame.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -334,10 +348,12 @@ public class MainActivity extends Activity {
 
             @Override
             public boolean onConsoleMessage(android.webkit.ConsoleMessage message) {
-                // 页面内 JS 错误转发到 logcat，便于 adb 定位注入问题
-                android.util.Log.w("DouyinPadJS", "[" + message.messageLevel() + "] "
-                        + message.message() + " @" + message.sourceId()
-                        + ":" + message.lineNumber());
+                // release 包不逐条写 logcat：高频日志会占用主线程 I/O
+                if (debuggableApp) {
+                    android.util.Log.w("DouyinPadJS", "[" + message.messageLevel() + "] "
+                            + message.message() + " @" + message.sourceId()
+                            + ":" + message.lineNumber());
+                }
                 return true;
             }
 
@@ -350,7 +366,7 @@ public class MainActivity extends Activity {
                 customView = view;
                 customViewCallback = callback;
                 webView.setVisibility(View.GONE);
-                loadingOverlay.setVisibility(View.GONE);
+                if (loadingOverlay != null) loadingOverlay.setVisibility(View.GONE);
                 // 全屏视频铺满整屏：临时清掉系统栏避让内边距
                 rootLayout.setPadding(0, 0, 0, 0);
                 // 全屏播放期间保持屏幕常亮（轮询有 2s 延迟，这里立即生效）
@@ -406,6 +422,7 @@ public class MainActivity extends Activity {
         if (webView != null) {
             contentFrame.removeView(webView);
             try {
+                webView.stopLoading();
                 webView.destroy();
             } catch (Exception ignored) {
             }
@@ -449,9 +466,19 @@ public class MainActivity extends Activity {
     private void pageLoadingFinished() {
         if (!hasLoadedOnce) {
             hasLoadedOnce = true;
-            loadingOverlay.animate().alpha(0f).setDuration(280L).withEndAction(() -> {
-                loadingOverlay.setVisibility(View.GONE);
-                loadingOverlay.setAlpha(1f);
+            final FrameLayout overlay = loadingOverlay;
+            if (overlay == null) return;
+            loadingOverlay = null;
+            overlay.animate().alpha(0f).setDuration(220L).withEndAction(() -> {
+                // 启动页必须彻底移除：SplashView 的无限动画与位图否则会一直占用
+                // UI 线程 vsync 与内存，间接拖慢视频播放
+                if (overlay.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) overlay.getParent()).removeView(overlay);
+                }
+                if (splashView != null) {
+                    splashView.release();
+                    splashView = null;
+                }
             }).start();
         }
     }
@@ -746,16 +773,32 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        keepScreenPollActive = false;
+        mainHandler.removeCallbacksAndMessages(null);
         if (customView != null && customView.getParent() instanceof ViewGroup) {
             ((ViewGroup) customView.getParent()).removeView(customView);
             customView = null;
         }
+        customViewCallback = null;
+        if (loadingOverlay != null && rootLayout != null) {
+            rootLayout.removeView(loadingOverlay);
+            loadingOverlay = null;
+        }
+        if (splashView != null) {
+            splashView.release();
+            splashView = null;
+        }
         if (webView != null) {
             contentFrame.removeView(webView);
+            // 先释放媒体/页面资源再销毁，避免渲染进程残留解码器
+            webView.stopLoading();
+            webView.loadUrl("about:blank");
+            webView.clearHistory();
+            webView.removeAllViews();
             webView.destroy();
             webView = null;
         }
-        ioPool.shutdown();
+        ioPool.shutdownNow();
         super.onDestroy();
     }
 
